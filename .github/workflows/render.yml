@@ -1,0 +1,82 @@
+name: EP01 Cloud Render
+
+on:
+  workflow_dispatch:
+
+env:
+  R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+  BLEND_KEY: tatum-kash/EP01-render-ready.blend
+  FRAMES_PREFIX: tatum-kash/frames
+
+jobs:
+  render:
+    name: Render frames ${{ matrix.start }}-${{ matrix.end }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - { start: 1728,  end: 1927  }
+          - { start: 1928,  end: 2127  }
+          - { start: 2128,  end: 2327  }
+          - { start: 2328,  end: 2527  }
+          - { start: 2528,  end: 2727  }
+          - { start: 2728,  end: 2927  }
+          - { start: 2928,  end: 3127  }
+          - { start: 3128,  end: 3327  }
+          - { start: 3328,  end: 3527  }
+          - { start: 3528,  end: 3727  }
+          - { start: 3728,  end: 3927  }
+          - { start: 3928,  end: 4127  }
+          - { start: 4128,  end: 4327  }
+          - { start: 4328,  end: 4527  }
+          - { start: 4528,  end: 4727  }
+          - { start: 4728,  end: 4927  }
+          - { start: 4928,  end: 5127  }
+          - { start: 5128,  end: 5327  }
+          - { start: 5328,  end: 5527  }
+          - { start: 5528,  end: 5673  }
+
+    steps:
+      - name: Install dependencies + Blender
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y libegl1 libgles2 libgl1 libgl1-mesa-dri libglib2.0-0 \
+            libsm6 libxrender1 libxext6 libxkbcommon0 libdbus-1-3 xvfb \
+            libxi6 libxxf86vm1 libxfixes3
+          sudo snap install blender --channel=latest/stable --classic
+          blender --version
+
+      - name: Install AWS CLI v2
+        run: |
+          curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
+          unzip -q awscliv2.zip
+          sudo ./aws/install --update
+          aws configure set aws_access_key_id ${{ secrets.R2_ACCESS_KEY_ID }}
+          aws configure set aws_secret_access_key ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          aws configure set default.region auto
+
+      - name: Download blend file from R2
+        run: |
+          aws s3 cp s3://${{ secrets.R2_BUCKET }}/${{ env.BLEND_KEY }} EP01-render-ready.blend \
+            --endpoint-url ${{ env.R2_ENDPOINT }}
+
+      - name: Render frames ${{ matrix.start }}–${{ matrix.end }}
+        run: |
+          mkdir -p frames
+          Xvfb :99 -screen 0 1280x720x24 &
+          export DISPLAY=:99
+          blender -b EP01-render-ready.blend \
+            --render-output "$(pwd)/frames/frame_####" \
+            --render-format PNG \
+            --render-frame ${{ matrix.start }}..${{ matrix.end }}
+
+      - name: Upload frames to R2
+        run: |
+          aws s3 sync frames/ s3://${{ secrets.R2_BUCKET }}/${{ env.FRAMES_PREFIX }}/ \
+            --endpoint-url ${{ env.R2_ENDPOINT }} --include "*.png"
+          COUNT=$(ls frames/*.png 2>/dev/null | wc -l)
+          echo "Done: $COUNT frames (${{ matrix.start }}-${{ matrix.end }})"
